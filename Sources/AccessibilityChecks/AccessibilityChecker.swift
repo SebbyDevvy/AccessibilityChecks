@@ -11,14 +11,20 @@ public struct AccessibilityChecker: Sendable {
     /// variable may be a `@ScaledMetric`, which does follow Dynamic Type.
     public var flagsNonLiteralFontSizes: Bool
 
+    /// Expect every animation to take Reduce Motion into account. Off by default,
+    /// when it's enough for the view containing the animation to use it.
+    public var checksEveryAnimation: Bool
+
     public init(
         rules: Set<Rule> = Set(Rule.allCases),
         minimumTouchTarget: Double = 44,
-        flagsNonLiteralFontSizes: Bool = false
+        flagsNonLiteralFontSizes: Bool = false,
+        checksEveryAnimation: Bool = false
     ) {
         self.rules = rules
         self.minimumTouchTarget = minimumTouchTarget
         self.flagsNonLiteralFontSizes = flagsNonLiteralFontSizes
+        self.checksEveryAnimation = checksEveryAnimation
     }
 
     /// Checks one file's source. `path` is only used to label the findings.
@@ -35,10 +41,18 @@ public struct AccessibilityChecker: Sendable {
             findings.formUnion(TouchTargetRule.findings(in: code, path: path, minimum: minimumTouchTarget))
         }
         if rules.contains(.reduceMotion) {
-            findings.formUnion(ReduceMotionRule.findings(in: code, path: path))
+            findings.formUnion(ReduceMotionRule.findings(in: code, path: path, checksEveryAnimation: checksEveryAnimation))
+        }
+        if rules.contains(.voiceOverLabel) {
+            findings.formUnion(VoiceOverLabelRule.findings(in: code, path: path))
         }
         return findings
             .filter { !code.ignoredLines.contains($0.line) }
+            .map { finding in
+                var finding = finding
+                finding.code = code.text(ofLine: finding.line)
+                return finding
+            }
             .sorted { ($0.line, $0.message) < ($1.line, $1.message) }
     }
 

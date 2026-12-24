@@ -41,6 +41,34 @@ struct SourceTreeTests {
     }
 }
 
+@Suite("Baseline")
+struct BaselineTests {
+    private let bad = "x.font(.system(size: 9))"
+
+    @Test("Only new problems are reported, even after lines move")
+    func newProblems() throws {
+        let folder = try TemporaryFolder(["empty.txt": ""])
+        let file = folder.url.appending(path: "known.txt")
+        let checker = AccessibilityChecker()
+        try Baseline(checker.findings(in: bad, path: "A.swift")).write(to: file)
+        let baseline = try Baseline(contentsOf: file)
+
+        func newLines(_ source: String, path: String = "A.swift") -> [Int] {
+            baseline.newFindings(in: checker.findings(in: source, path: path)).map(\.line)
+        }
+        #expect(newLines("\n\n   \(bad)").isEmpty)
+        #expect(newLines("\(bad)\n\(bad)") == [2])
+        #expect(newLines("x.font(.system(size: 8))") == [1])
+        #expect(newLines(bad, path: "B.swift") == [1])
+        #expect(try String(contentsOf: file, encoding: .utf8) == "font-size\tA.swift\t\(bad)\n")
+    }
+
+    @Test("A missing file is an error, not an empty baseline")
+    func missing() {
+        #expect(throws: (any Error).self) { try Baseline(contentsOf: URL(fileURLWithPath: "/no/such/file")) }
+    }
+}
+
 @Suite("Color contrast")
 struct ColorTests {
     private func entry(_ components: String, space: String = "srgb", dark: Bool = false) -> String {

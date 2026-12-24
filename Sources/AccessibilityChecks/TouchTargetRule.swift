@@ -1,47 +1,49 @@
-/// Flags buttons and links that are clearly smaller than the minimum target.
+/// Flags controls that are clearly smaller than the minimum target.
 ///
 /// A small `.frame` is often fine: a 20pt icon can sit inside a large row. So a
-/// frame is flagged only when it sizes the control itself, or when it is inside
-/// the label and `.contentShape` makes it the tappable area. A control with
-/// padding, or with any frame that meets the minimum, is left alone.
+/// frame is flagged only when it sizes the control itself, or when a
+/// `.contentShape` or `.onTapGesture` makes it the tappable area. A control is
+/// left alone when it has padding or when another frame makes it big enough.
 enum TouchTargetRule {
+    private static let controls = ["Button", "NavigationLink", "Menu", "Link", "ShareLink"]
+
+    private enum Axis: CaseIterable {
+        case width, height
+
+        var labels: [String] {
+            switch self {
+            case .width: ["width", "minWidth", "maxWidth"]
+            case .height: ["height", "minHeight", "maxHeight"]
+            }
+        }
+    }
+
     private struct Frame {
         let offset: Int
         let dimensions: [String: Double]
-        /// On the control itself, rather than somewhere inside it.
-        let sizesControl: Bool
-        let definesTapArea: Bool
-    }
 
-    private struct Control {
-        var frames: [Frame] = []
-        var hasPadding = false
-        var isNotTappable = false
+        /// The dimensions under `minimum`, on axes that `others` don't enlarge.
+        func smallDimensions(minimum: Double, enlargedBy others: [Frame]) -> [String: Double] {
+            let axes = Axis.allCases.filter { axis in
+                !others.contains { frame in
+                    axis.labels.contains { !$0.hasPrefix("max") && frame.dimensions[$0, default: 0] >= minimum }
+                }
+            }
+            return dimensions.filter { dimension in
+                dimension.value < minimum && axes.contains { $0.labels.contains(dimension.key) }
+            }
+        }
     }
 
     static func findings(in code: MaskedSource, path: String, minimum: Double) -> [Finding] {
-        ["Button", "NavigationLink"]
+        let small = controls
             .flatMap { name in ["(", "{"].flatMap { code.matches(of: [name, $0]) } }
             .filter { code.byte(at: $0.start - 1) != .dot }
-            .flatMap { findings(for: control(in: code, from: $0.end - 1), in: code, path: path, minimum: minimum) }
-    }
+            .flatMap { smallFrames(ofControlAt: $0.end - 1, in: code, minimum: minimum) }
+            + smallTapGestures(in: code, minimum: minimum)
 
-    private static func findings(
-        for control: Control, in code: MaskedSource, path: String, minimum: Double
-    ) -> [Finding] {
-        let meetsMinimum = control.frames.contains { frame in
-            frame.dimensions.contains { !$0.key.hasPrefix("max") && $0.value >= minimum }
-        }
-        guard !control.hasPadding, !control.isNotTappable, !meetsMinimum else { return [] }
-
-        return control.frames.compactMap { frame in
-            let small = frame.dimensions.filter { $0.value < minimum }
-            let isTooSmall = frame.sizesControl
-                ? !small.isEmpty
-                : frame.definesTapArea && small["width"] != nil && small["height"] != nil
-            guard isTooSmall else { return nil }
-
-            let sizes = small.sorted { $0.key > $1.key }.map { "\($0.key) \(format($0.value))" }
+        return small.map { frame in
+            let sizes = frame.dimensions.sorted { $0.key > $1.key }.map { "\($0.key) \(format($0.value))" }
             return Finding(
                 rule: .touchTarget,
                 path: path,
@@ -51,90 +53,76 @@ enum TouchTargetRule {
         }
     }
 
+    // MARK: Finding small frames
+
+    /// `start` is the control's first bracket.
+    private static func smallFrames(ofControlAt start: Int, in code: MaskedSource, minimum: Double) -> [Frame] {
+        let end = code.call(from: start).end
+        let modifiers = code.modifiers(from: end)
+        guard !modifiers.contains(where: { enlargesOrDisables($0, in: code) }) else { return [] }
+
+        // A background or sheet attached to the control doesn't size it, so only
+        // the control's own modifiers and contents are read.
+        let outer = modifiers.filter { $0.name == "frame" }
+        let inner = (start..<end)
+            .filter { code.bytes[$0] == .dot && code.identifier(at: $0 + 1) == "frame" }
+            .compactMap { code.modifiers(from: $0).first }
+        let all = (outer + inner).map { frame($0, in: code) }
+
+        let tapAreas = inner.filter { definesTapArea($0, in: code) }.map { frame($0, in: code) }.filter { frame in
+            Axis.allCases.allSatisfy { axis in axis.labels.contains { frame.dimensions[$0] != nil } }
+        }
+        return (outer.map { frame($0, in: code) } + tapAreas).compactMap { tooSmall($0, among: all, minimum: minimum) }
+    }
+
+    /// Finds `.frame(…)` followed by `.onTapGesture` on the same view.
+    private static func smallTapGestures(in code: MaskedSource, minimum: Double) -> [Frame] {
+        code.matches(of: [".", "frame", "("]).compactMap { match in
+            let modifiers = code.modifiers(from: match.start)
+            guard let tap = modifiers.firstIndex(where: { $0.name == "onTapGesture" }) else { return nil }
+            // A later `.allowsHitTesting(false)` still matters, so read them all.
+            guard !modifiers.contains(where: { enlargesOrDisables($0, in: code) }) else { return nil }
+            let frames = modifiers[..<tap].filter { $0.name == "frame" }.map { frame($0, in: code) }
+            return frames.first.flatMap { tooSmall($0, among: frames, minimum: minimum) }
+        }
+    }
+
+    private static func tooSmall(_ frame: Frame, among frames: [Frame], minimum: Double) -> Frame? {
+        let small = frame.smallDimensions(minimum: minimum, enlargedBy: frames)
+        return small.isEmpty ? nil : Frame(offset: frame.offset, dimensions: small)
+    }
+
+    private static func enlargesOrDisables(_ modifier: MaskedSource.Modifier, in code: MaskedSource) -> Bool {
+        switch modifier.name {
+        case "padding", "hidden": true
+        case "allowsHitTesting": code.identifiers(in: modifier.arguments) == ["false"]
+        case "contentShape": isInset(modifier, in: code)
+        default: false
+        }
+    }
+
+    private static func definesTapArea(_ frame: MaskedSource.Modifier, in code: MaskedSource) -> Bool {
+        let shape = code.modifiers(from: frame.offset).first { $0.name == "contentShape" }
+        return shape.map { !isInset($0, in: code) } ?? false
+    }
+
+    /// `.contentShape(Rectangle().inset(by: -10))` grows the tappable area.
+    private static func isInset(_ shape: MaskedSource.Modifier, in code: MaskedSource) -> Bool {
+        code.identifiers(in: shape.arguments).contains("inset")
+    }
+
     // MARK: Parsing
 
-    /// Reads a control from its first bracket through its last modifier.
-    private static func control(in code: MaskedSource, from start: Int) -> Control {
-        var control = Control()
-        var offset = start
-        while let byte = code.byte(at: offset) {
-            if byte == .openParen || byte == .openBrace {
-                let end = code.endOfBrackets(from: offset)
-                collectFrames(in: code, range: offset..<end, into: &control)
-                offset = end
-            } else if byte == .dot {
-                let name = code.identifier(at: offset + 1)
-                guard !name.isEmpty else { break }
-                let arguments = code.skippingWhitespace(from: offset + 1 + name.utf8.count)
-                switch name {
-                case "frame": control.frames.append(frame(in: code, at: offset, arguments: arguments, sizesControl: true))
-                case "padding": control.hasPadding = true
-                case "hidden": control.isNotTappable = true
-                case "allowsHitTesting": control.isNotTappable = code.identifier(at: arguments + 1) == "false"
-                default: break
-                }
-                // Modifier contents, such as a background, don't size the control.
-                offset = endOfArguments(in: code, from: arguments)
-            } else {
-                // `} label: {` continues the control; anything else ends it.
-                let name = code.identifier(at: offset)
-                let colon = code.skippingWhitespace(from: offset + name.utf8.count)
-                guard !name.isEmpty, code.byte(at: colon) == UInt8(ascii: ":") else { break }
-                let next = code.skippingWhitespace(from: colon + 1)
-                guard code.byte(at: next) == .openBrace else { break }
-                offset = next
-            }
-            offset = code.skippingWhitespace(from: offset)
-        }
-        return control
-    }
-
-    private static func collectFrames(in code: MaskedSource, range: Range<Int>, into control: inout Control) {
-        for offset in range where code.bytes[offset] == .dot && code.identifier(at: offset + 1) == "frame" {
-            let arguments = code.skippingWhitespace(from: offset + 1 + "frame".utf8.count)
-            control.frames.append(frame(in: code, at: offset, arguments: arguments, sizesControl: false))
-        }
-    }
-
-    private static func frame(in code: MaskedSource, at offset: Int, arguments: Int, sizesControl: Bool) -> Frame {
-        let end = code.endOfBrackets(from: arguments)
-        return Frame(
-            offset: offset,
-            dimensions: dimensions(in: String(decoding: code.bytes[min(arguments + 1, end)..<end].dropLast(), as: UTF8.self)),
-            sizesControl: sizesControl,
-            definesTapArea: chain(in: code, from: end, contains: "contentShape")
-        )
-    }
-
-    /// The dimensions written as plain numbers; `.infinity`, names and
-    /// calculations can't be judged from source.
-    private static func dimensions(in arguments: String) -> [String: Double] {
-        var result: [String: Double] = [:]
-        for argument in arguments.split(separator: ",") {
+    /// Reads the dimensions that are numbers or simple constants. Others, such as
+    /// `.infinity` and calculations, can't be judged from source.
+    private static func frame(_ modifier: MaskedSource.Modifier, in code: MaskedSource) -> Frame {
+        var dimensions: [String: Double] = [:]
+        let text = String(decoding: code.bytes[modifier.arguments].dropFirst().dropLast(), as: UTF8.self)
+        for argument in text.split(separator: ",") {
             let parts = argument.split(separator: ":").map { $0.filter { !$0.isWhitespace } }
-            if parts.count == 2, let value = Double(parts[1]) { result[parts[0]] = value }
+            if parts.count == 2, let value = code.number(parts[1]) { dimensions[parts[0]] = value }
         }
-        return result
-    }
-
-    private static func chain(in code: MaskedSource, from start: Int, contains modifier: String) -> Bool {
-        var offset = code.skippingWhitespace(from: start)
-        while code.byte(at: offset) == .dot {
-            let name = code.identifier(at: offset + 1)
-            if name == modifier { return true }
-            if name.isEmpty { return false }
-            offset = endOfArguments(in: code, from: offset + 1 + name.utf8.count)
-        }
-        return false
-    }
-
-    /// Skips a modifier's `(…)` and trailing `{…}`, when it has them.
-    private static func endOfArguments(in code: MaskedSource, from start: Int) -> Int {
-        var offset = code.skippingWhitespace(from: start)
-        for bracket in [UInt8.openParen, .openBrace] where code.byte(at: offset) == bracket {
-            offset = code.skippingWhitespace(from: code.endOfBrackets(from: offset))
-        }
-        return offset
+        return Frame(offset: modifier.offset, dimensions: dimensions)
     }
 
     private static func format(_ value: Double) -> String {

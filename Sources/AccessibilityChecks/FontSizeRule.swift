@@ -14,9 +14,8 @@ enum FontSizeRule {
     static func findings(in code: MaskedSource, path: String, flagsNonLiterals: Bool) -> [Finding] {
         calls.flatMap { call in
             code.matches(of: call.tokens).compactMap { match in
-                let value = code.byte(at: code.skippingWhitespace(from: match.end))
-                let isLiteral = value.map { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) } ?? false
-                guard isLiteral || flagsNonLiterals else { return nil }
+                let isFixed = code.number(code.argument(at: match.end)) != nil
+                guard isFixed || flagsNonLiterals else { return nil }
                 return Finding(
                     rule: .fontSize,
                     path: path,
@@ -25,5 +24,16 @@ enum FontSizeRule {
                 )
             }
         }
+    }
+}
+
+private extension MaskedSource {
+    /// The argument starting at `start`, without spaces.
+    func argument(at start: Int) -> String {
+        var end = start
+        while let byte = byte(at: end), byte != UInt8(ascii: ","), !byte.isClosingBracket {
+            end = byte.isOpeningBracket ? endOfBrackets(from: end) : end + 1
+        }
+        return String(decoding: bytes[start..<end].filter { !$0.isWhitespace }, as: UTF8.self)
     }
 }

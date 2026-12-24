@@ -6,10 +6,19 @@ AccessibilityChecks reads your Swift source and asset catalogs. It doesn't launc
 
 | Check | What it catches |
 |---|---|
+| Color contrast | Color pairs from your asset catalog that are hard to read, in light or dark mode |
 | `font-size` | Fonts with a fixed size, which ignore the reader's text size setting |
-| `touch-target` | Buttons and links sized under 44×44pt |
-| `reduce-motion` | Files that animate but never check Reduce Motion |
-| Color contrast | Color pairs from your asset catalog, in light and dark mode |
+| `touch-target` | Buttons, links, menus and tap gestures sized under 44×44pt |
+| `voiceover-label` | Buttons and links that show only an icon, with no VoiceOver label |
+| `reduce-motion` | Animations in views that never use Reduce Motion |
+
+Code inside `#Preview` and `PreviewProvider` is skipped, since people never see it.
+
+## Install
+
+```swift
+.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.1.0")
+```
 
 ## Use it in your tests
 
@@ -43,6 +52,8 @@ WCAG AA asks for a contrast of at least 4.5 for body text and 3 for large text.
 ## Use it from the command line
 
 ```bash
+git clone https://github.com/SebbyDevvy/AccessibilityChecks
+cd AccessibilityChecks
 swift run accessibility-checks ~/Developer/MyApp
 ```
 
@@ -61,13 +72,25 @@ Add `a11y:ignore` in a comment on the same line or the line above.
 Text("Acme").font(.system(size: 24))
 ```
 
+## Start with an existing app
+
+Save the problems you have today, then report only new ones.
+
+```bash
+swift run accessibility-checks ~/Developer/MyApp --write-baseline ~/Developer/MyApp/known-problems.txt
+swift run accessibility-checks ~/Developer/MyApp --baseline ~/Developer/MyApp/known-problems.txt
+```
+
+Commit the file, and save it again as you fix things. In a test, use `Baseline(contentsOf:)` and its `newFindings(in:)`.
+
 ## What it can't tell you
 
 This is a quick first check, not an audit. It works from the text of your code, so it:
 
 - only flags touch targets it's confident about, and doesn't know how big a view ends up on screen
-- can tell that a file never checks Reduce Motion, but not that every animation respects it
-- doesn't check VoiceOver labels, traits or reading order
+- accepts a view that uses Reduce Motion anywhere; add `--strict-motion` to check every animation
+- follows simple constants in the same file, but not calculations or constants from other files
+- finds icons without a VoiceOver label, but can't judge whether a label makes sense, or check traits and reading order
 
 Test with VoiceOver, and use Apple's `performAccessibilityAudit()` in your UI tests too.
 

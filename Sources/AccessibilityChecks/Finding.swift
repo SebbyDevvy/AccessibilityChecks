@@ -2,25 +2,30 @@
 public enum Rule: String, CaseIterable, Sendable {
     /// Fonts with a fixed point size, which ignore Dynamic Type.
     case fontSize = "font-size"
-    /// Buttons and links sized below the minimum touch target.
+    /// Buttons, links, menus and tap gestures below the minimum touch target.
     case touchTarget = "touch-target"
-    /// Files that animate without reading Reduce Motion.
+    /// Animations that ignore Reduce Motion.
     case reduceMotion = "reduce-motion"
+    /// Controls that show only an image and have no VoiceOver label.
+    case voiceOverLabel = "voiceover-label"
 }
 
 /// One rule violation. Its description uses the compiler's `path:line:` format,
 /// so Xcode and most editors can link to it.
 public struct Finding: Hashable, Sendable, CustomStringConvertible {
     public let rule: Rule
-    public let path: String
+    public var path: String
     public let line: Int
     public let message: String
+    /// The line of source the finding is about, without its indentation.
+    public internal(set) var code: String
 
-    public init(rule: Rule, path: String, line: Int, message: String) {
+    public init(rule: Rule, path: String, line: Int, message: String, code: String = "") {
         self.rule = rule
         self.path = path
         self.line = line
         self.message = message
+        self.code = code
     }
 
     public var description: String {

@@ -1,16 +1,22 @@
-/// Swift source with comments and string contents replaced by spaces.
+/// Swift source with comments, string contents and Xcode previews replaced by
+/// spaces.
 ///
 /// The rules search and match brackets on `bytes`, so text such as
 /// `Button("Smile :)")` or a comment about `.system(size: 12)` can't mislead
 /// them. Offsets and line breaks are unchanged, so line numbers stay correct.
 struct MaskedSource {
     private(set) var bytes: [UInt8]
+    private let original: [UInt8]
     /// Lines silenced by an `a11y:ignore` comment.
     private(set) var ignoredLines: Set<Int> = []
     private let lineStarts: [Int]
+    private var constants: Constants?
+    /// Where each name appears, so rules don't have to reread the whole file.
+    private var words: [String: [Int]] = [:]
 
     init(_ source: String) {
         let original = Array(source.utf8)
+        self.original = original
         bytes = original
         lineStarts = [0] + original.indices.filter { original[$0] == .newline }.map { $0 + 1 }
         maskAll()
@@ -23,6 +29,9 @@ struct MaskedSource {
                 ignoredLines.formUnion([line, line + 1])
             }
         }
+        words = Self.words(in: bytes)
+        maskPreviews()
+        constants = Constants(self)
     }
 
     // MARK: Reading
@@ -35,6 +44,20 @@ struct MaskedSource {
             if lineStarts[middle] <= offset { low = middle + 1 } else { high = middle }
         }
         return low
+    }
+
+    /// The value of a number, or of a constant declared in this file.
+    func number(_ text: String) -> Double? { constants?.number(text) }
+
+    /// A line exactly as written, without its indentation.
+    func text(ofLine line: Int) -> String {
+        let end = line < lineStarts.count ? lineStarts[line] : original.count
+        let bytes = original[lineStarts[line - 1]..<end].drop { $0.isWhitespace }
+        return String(decoding: bytes.prefix { $0 != .newline && $0 != UInt8(ascii: "\r") }, as: UTF8.self)
+    }
+
+    func startOfLine(at offset: Int) -> Int {
+        lineStarts[line(at: offset) - 1]
     }
 
     func byte(at offset: Int) -> UInt8? {
@@ -64,15 +87,115 @@ struct MaskedSource {
         return offset
     }
 
+    func identifiers(in range: Range<Int>) -> [String] {
+        bytes[range].split { !$0.isIdentifier }.map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    struct Call {
+        /// Between the parentheses, when there are any.
+        var arguments: Range<Int>?
+        /// Trailing closures. The first usually has no label.
+        var closures: [(label: String?, body: Range<Int>)] = []
+        var end: Int
+    }
+
+    /// Reads a call whose `(` or `{` is at `offset`, including trailing
+    /// closures such as `} label: {`.
+    func call(from offset: Int) -> Call {
+        var call = Call(end: offset)
+        if byte(at: offset) == .openParen {
+            call.end = endOfBrackets(from: offset)
+            call.arguments = offset + 1..<max(offset + 1, call.end - 1)
+        }
+        while true {
+            var next = skippingWhitespace(from: call.end)
+            let label = identifier(at: next)
+            if !label.isEmpty {
+                let colon = skippingWhitespace(from: next + label.utf8.count)
+                guard byte(at: colon) == .colon else { return call }
+                next = skippingWhitespace(from: colon + 1)
+            }
+            guard byte(at: next) == .openBrace else { return call }
+            call.end = endOfBrackets(from: next)
+            call.closures.append((label.isEmpty ? nil : label, next + 1..<max(next + 1, call.end - 1)))
+        }
+    }
+
+    struct Modifier {
+        let name: String
+        let offset: Int
+        /// The arguments and closures, with their brackets.
+        let arguments: Range<Int>
+    }
+
+    /// The chain of modifiers starting at `start`.
+    func modifiers(from start: Int) -> [Modifier] {
+        var result: [Modifier] = []
+        var offset = skippingWhitespace(from: start)
+        while byte(at: offset) == .dot {
+            let name = identifier(at: offset + 1)
+            guard !name.isEmpty else { break }
+            let arguments = skippingWhitespace(from: offset + 1 + name.utf8.count)
+            var end = arguments
+            if let byte = byte(at: arguments), byte == .openParen || byte == .openBrace {
+                end = call(from: arguments).end
+            }
+            result.append(Modifier(name: name, offset: offset, arguments: arguments..<end))
+            offset = skippingWhitespace(from: end)
+        }
+        return result
+    }
+
+    /// The labels in a call's arguments, such as `action` in `(action: go)`.
+    func argumentLabels(in range: Range<Int>) -> [String] {
+        var labels: [String] = []
+        var offset = range.lowerBound
+        while offset < range.upperBound {
+            if bytes[offset].isOpeningBracket {
+                offset = endOfBrackets(from: offset)
+            } else if bytes[offset].isIdentifier {
+                let name = identifier(at: offset)
+                offset += name.utf8.count
+                if byte(at: skippingWhitespace(from: offset)) == .colon { labels.append(name) }
+            } else {
+                offset += 1
+            }
+        }
+        return labels
+    }
+
+    private static func words(in bytes: [UInt8]) -> [String: [Int]] {
+        var words: [String: [Int]] = [:]
+        bytes.withUnsafeBufferPointer { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let start = offset
+                while offset < bytes.count, bytes[offset].isIdentifier { offset += 1 }
+                if offset > start {
+                    words[String(decoding: bytes[start..<offset], as: UTF8.self), default: []].append(start)
+                } else {
+                    offset += 1
+                }
+            }
+        }
+        return words
+    }
+
     /// Every place `tokens` appear in order, with any whitespace between them.
     /// Returns the first token's offset and the offset just past the last one.
     func matches(of tokens: [String]) -> [(start: Int, end: Int)] {
         let tokens = tokens.map { Array($0.utf8) }
-        guard let first = tokens.first?.first else { return [] }
-        return bytes.indices.compactMap { start in
-            guard bytes[start] == first else { return nil }
-            // Don't match the tail of a longer name.
-            if first.isIdentifier, let previous = byte(at: start - 1), previous.isIdentifier { return nil }
+        // Look up the first name, then step back over any symbols before it.
+        guard let anchor = tokens.firstIndex(where: { $0.first?.isIdentifier ?? false }) else { return [] }
+        let name = String(decoding: tokens[anchor].prefix { $0.isIdentifier }, as: UTF8.self)
+        return (words[name] ?? []).compactMap { word in
+            var start = word
+            for symbol in tokens[..<anchor].reversed() {
+                start -= 1
+                while let byte = byte(at: start), byte.isWhitespace { start -= 1 }
+                start -= symbol.count - 1
+            }
+            guard start >= 0 else { return nil }
             var end = start
             for token in tokens {
                 end = skippingWhitespace(from: end)
@@ -179,6 +302,19 @@ struct MaskedSource {
         return index
     }
 
+    /// Previews never reach the people using the app.
+    private mutating func maskPreviews() {
+        for match in matches(of: ["#", "Preview"]) {
+            let next = skippingWhitespace(from: match.end)
+            guard let byte = byte(at: next), byte == .openParen || byte == .openBrace else { continue }
+            blank(match.start..<call(from: next).end)
+        }
+        for match in matches(of: ["PreviewProvider"]) {
+            guard let open = bytes[match.end...].firstIndex(of: .openBrace) else { continue }
+            blank(open..<endOfBrackets(from: open))
+        }
+    }
+
     private mutating func blank(_ range: Range<Int>) {
         for index in range where bytes[index] != .newline { bytes[index] = .space }
     }
@@ -196,6 +332,8 @@ extension UInt8 {
     static let openParen = UInt8(ascii: "(")
     static let closeParen = UInt8(ascii: ")")
     static let openBrace = UInt8(ascii: "{")
+    static let closeBrace = UInt8(ascii: "}")
+    static let colon = UInt8(ascii: ":")
 
     var isWhitespace: Bool {
         self == .space || self == .newline || self == UInt8(ascii: "\t") || self == UInt8(ascii: "\r")
@@ -214,6 +352,6 @@ extension UInt8 {
     }
 
     var isClosingBracket: Bool {
-        self == .closeParen || self == UInt8(ascii: "}") || self == UInt8(ascii: "]")
+        self == .closeParen || self == .closeBrace || self == UInt8(ascii: "]")
     }
 }

@@ -14,6 +14,11 @@ Options:
                        always skipped.
   --min-target <pt>    Smallest allowed touch target (default: 44).
   --strict-fonts       Also flag font sizes that come from a variable.
+  --strict-motion      Expect every animation to check Reduce Motion, not just
+                       the view it's in.
+  --write-baseline <file>
+                       Save today's problems to a file in your project.
+  --baseline <file>    Report only problems that aren't in that file.
   --help               Show this help.
 
 Exit codes: 0 nothing found, 1 problems found, 2 could not run.
@@ -28,6 +33,9 @@ var checker = AccessibilityChecker()
 var only: Set<Rule> = []
 var exclusions: Set<String> = []
 var paths: [String] = []
+
+var baselineToRead: URL?
+var baselineToWrite: URL?
 
 var arguments = CommandLine.arguments.dropFirst()
 while let argument = arguments.popFirst() {
@@ -50,6 +58,12 @@ while let argument = arguments.popFirst() {
         checker.minimumTouchTarget = points
     case "--strict-fonts":
         checker.flagsNonLiteralFontSizes = true
+    case "--strict-motion":
+        checker.checksEveryAnimation = true
+    case "--baseline":
+        baselineToRead = URL(fileURLWithPath: value())
+    case "--write-baseline":
+        baselineToWrite = URL(fileURLWithPath: value())
     case _ where argument.hasPrefix("-"):
         fail("unknown option \(argument)")
     default:
@@ -58,6 +72,22 @@ while let argument = arguments.popFirst() {
 }
 if !only.isEmpty { checker.rules = only }
 
+/// Runs `action` with paths relative to the baseline's folder, so the file works
+/// on every computer that has the project.
+func withPaths(relativeTo baseline: URL, _ findings: [Finding], _ action: ([Finding]) throws -> [Finding]) rethrows -> [Finding] {
+    let folder = baseline.deletingLastPathComponent().resolvingSymlinksInPath().path + "/"
+    let relative = findings.map { finding in
+        var finding = finding
+        if finding.path.hasPrefix(folder) { finding.path.removeFirst(folder.count) }
+        return finding
+    }
+    return try action(relative).map { finding in
+        var finding = finding
+        if !finding.path.hasPrefix("/") { finding.path = folder + finding.path }
+        return finding
+    }
+}
+
 do {
     var findings: Set<Finding> = []
     for path in paths.isEmpty ? ["."] : paths {
@@ -65,18 +95,29 @@ do {
         let base = SourceTree(root: url)
         findings.formUnion(try checker.findings(
             in: SourceTree(root: url, excluding: base.exclusions.union(exclusions))
-        ).map {
+        ).map { finding in
             // Absolute paths let Xcode link each warning to its line.
-            Finding(
-                rule: $0.rule,
-                path: $0.path.hasPrefix("/") ? $0.path : base.root.appending(path: $0.path).path,
-                line: $0.line,
-                message: $0.message
-            )
+            var finding = finding
+            if !finding.path.hasPrefix("/") { finding.path = base.root.appending(path: finding.path).path }
+            return finding
         })
     }
-    for finding in findings.sorted(by: { ($0.path, $0.line) < ($1.path, $1.line) }) { print(finding) }
-    exit(findings.isEmpty ? 0 : 1)
+    var results = findings.sorted { ($0.path, $0.line, $0.message) < ($1.path, $1.line, $1.message) }
+
+    if let baselineToWrite {
+        _ = try withPaths(relativeTo: baselineToWrite, results) {
+            try Baseline($0).write(to: baselineToWrite)
+            return $0
+        }
+        print("Saved \(results.count) known problem\(results.count == 1 ? "" : "s") to \(baselineToWrite.lastPathComponent)")
+        exit(0)
+    }
+    if let baselineToRead {
+        let baseline = try Baseline(contentsOf: baselineToRead)
+        results = withPaths(relativeTo: baselineToRead, results) { baseline.newFindings(in: $0) }
+    }
+    for finding in results { print(finding) }
+    exit(results.isEmpty ? 0 : 1)
 } catch {
     fail("\(error)")
 }
