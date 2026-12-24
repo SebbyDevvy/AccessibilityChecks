@@ -27,12 +27,12 @@ Previews are skipped, since people never see them.
 ## Install
 
 ```swift
-.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.2.1")
+.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.3.0")
 ```
 
 ## Use it in your tests
 
-Add the package to a **macOS** test target. Tests that run in the iOS Simulator inside your app usually can't read your source folder.
+Add the package to a **macOS** test target, or a package that you test on Linux. Tests that run in the iOS Simulator inside your app usually can't read your source folder.
 
 ```swift
 import AccessibilityChecks
@@ -67,13 +67,28 @@ cd AccessibilityChecks
 swift run accessibility-checks ~/Developer/MyApp
 ```
 
-This is also how to check an Android app. It needs a Mac with Swift, and no changes to your Gradle build.
+This is also how to check an Android app, on a Mac or on Linux. Your Gradle build stays the same.
 
 ```
 MyApp/PlayerView.swift:42: warning: touch target is too small (width 30, height 30); make it at least 44×44pt [touch-target]
 ```
 
 It exits with 1 when it finds something, so it can fail a CI job, and with 2 when it can't read a file. Run it with `--help` to see every option.
+
+## Use it in GitHub Actions
+
+This checks an Android or SwiftUI project on Linux, with nothing to install in the project itself.
+
+```yaml
+jobs:
+  accessibility:
+    runs-on: ubuntu-latest
+    container: swift:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone --depth 1 --branch 0.3.0 https://github.com/SebbyDevvy/AccessibilityChecks /tmp/checks
+      - run: swift run --package-path /tmp/checks accessibility-checks "$PWD"
+```
 
 ## Ignore a line
 
@@ -111,7 +126,7 @@ If you want many more rules, look at CVS Health's [a11y-check](https://github.co
 
 ## Requirements
 
-Swift 6 and macOS 13 or later. The app you check can target any platform.
+Swift 6, on macOS 13 or later or Linux. The app you check can target any platform.
 
 ## License
 
