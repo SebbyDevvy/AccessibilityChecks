@@ -1,0 +1,21 @@
+name: Try Android
+on:
+  push:
+    branches: [linux]
+permissions:
+  contents: read
+jobs:
+  accessibility:
+    runs-on: ubuntu-latest
+    container: swift:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: android/compose-samples
+      - run: |
+          git clone --depth 1 --branch linux https://github.com/SebbyDevvy/AccessibilityChecks /tmp/checks
+          swift build --package-path /tmp/checks
+          code=0; swift run --package-path /tmp/checks accessibility-checks "$PWD" > /tmp/out.txt || code=$?
+          sed "s#$PWD/#FOUND #" /tmp/out.txt; echo "exit $code"
+          swift run --package-path /tmp/checks accessibility-checks "$PWD" --write-baseline known-problems.txt
+          swift run --package-path /tmp/checks accessibility-checks "$PWD" --baseline known-problems.txt; echo "with baseline: exit $?"

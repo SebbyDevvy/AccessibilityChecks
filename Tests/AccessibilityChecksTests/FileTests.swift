@@ -47,11 +47,13 @@ struct UnreadableFileTests {
     func badEncoding() throws {
         let folder = try TemporaryFolder(["A.swift": "", "B.swift": "x.font(.system(size: 9))"])
         try Data([0x6C, 0xE9]).write(to: folder.url.appending(path: "A.swift"))
-        let error = try #require(throws: UnreadableFiles.self) {
-            try AccessibilityChecker().findings(in: SourceTree(root: folder.url))
+        do {
+            _ = try AccessibilityChecker().findings(in: SourceTree(root: folder.url))
+            Issue.record("expected an error")
+        } catch let error as UnreadableFiles {
+            #expect(error.paths == ["A.swift"])
+            #expect(error.findings.map(\.path) == ["B.swift"])
         }
-        #expect(error.paths == ["A.swift"])
-        #expect(error.findings.map(\.path) == ["B.swift"])
     }
 }
 

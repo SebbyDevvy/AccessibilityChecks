@@ -2,14 +2,25 @@ name: Tests
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.0", latest]
+    container: swift:${{ matrix.swift }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+
+  mac:
     runs-on: macos-15
     timeout-minutes: 10
     steps:
