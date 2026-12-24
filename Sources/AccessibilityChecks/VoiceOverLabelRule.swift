@@ -11,6 +11,32 @@ enum VoiceOverLabelRule {
     ]
 
     static func findings(in code: MaskedSource, path: String) -> [Finding] {
+        controlFindings(in: code, path: path) + tappedImageFindings(in: code, path: path)
+    }
+
+    /// `Image(systemName: "xmark").onTapGesture { … }`
+    private static func tappedImageFindings(in code: MaskedSource, path: String) -> [Finding] {
+        code.matches(of: ["Image", "("]).compactMap { site in
+            let call = code.call(from: site.end - 1)
+            let modifiers = code.modifiers(from: call.end)
+            guard code.byte(at: site.start - 1) != .dot,
+                  // A double tap is usually zoom, not a button.
+                  let tap = modifiers.first(where: { $0.name == "onTapGesture" }),
+                  !code.identifiers(in: tap.arguments).prefix(1).contains("count"),
+                  !mentionsLabel(in: site.start..<call.end, of: code),
+                  !modifiers.contains(where: { $0.name == "hidden" || mentionsLabel($0.name) || mentionsLabel(in: $0.arguments, of: code) }),
+                  !isLabeledElsewhere(site.start, in: code)
+            else { return nil }
+            return Finding(
+                rule: .voiceOverLabel,
+                path: path,
+                line: code.line(at: site.start),
+                message: "this image responds to taps, but VoiceOver doesn't say it's a button or what it does; use a Button with a label"
+            )
+        }
+    }
+
+    private static func controlFindings(in code: MaskedSource, path: String) -> [Finding] {
         controls
             .flatMap { name in ["(", "{"].flatMap { code.matches(of: [name, $0]) } }
             .filter { code.byte(at: $0.start - 1) != .dot }

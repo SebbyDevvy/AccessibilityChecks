@@ -41,6 +41,20 @@ struct SourceTreeTests {
     }
 }
 
+@Suite("Unreadable files")
+struct UnreadableFileTests {
+    @Test("The other files are still checked, and the bad one is named")
+    func badEncoding() throws {
+        let folder = try TemporaryFolder(["A.swift": "", "B.swift": "x.font(.system(size: 9))"])
+        try Data([0x6C, 0xE9]).write(to: folder.url.appending(path: "A.swift"))
+        let error = try #require(throws: UnreadableFiles.self) {
+            try AccessibilityChecker().findings(in: SourceTree(root: folder.url))
+        }
+        #expect(error.paths == ["A.swift"])
+        #expect(error.findings.map(\.path) == ["B.swift"])
+    }
+}
+
 @Suite("Baseline")
 struct BaselineTests {
     private let bad = "x.font(.system(size: 9))"

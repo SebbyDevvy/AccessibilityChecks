@@ -249,6 +249,9 @@ struct VoiceOverLabelTests {
         "Button { play() } label: { ZStack { Circle().fill(.blue); if isOn { Image(\"a\") } else { Image(\"b\") } } }.buttonStyle(.plain)",
         "NavigationLink(value: 1) { Image(systemName: \"gear\") }",
         "Menu { Button(\"Edit\") { edit() } } label: { Image(systemName: \"ellipsis\") }",
+        "Button { close() } label: { Image(systemName: \"xmark\") }.accessibilityLabel(\"\")",
+        "Image(systemName: \"xmark\").resizable().onTapGesture { close() }",
+        "Image(\"photo\").onTapGesture(perform: open).accessibilityLabel( \"\" )",
         "Toggle(isOn: $on) { Image(systemName: \"speaker\") }",
         "var close: some View { Button(action: go) { Image(systemName: \"xmark\") } }",
         "var body: some View { Button(action: go) { Image(systemName: \"xmark\") } }; let a = b.accessibilityLabel(c)"
@@ -270,7 +273,12 @@ struct VoiceOverLabelTests {
         "Button { open() } label: { Image(systemName: \"xmark\"); CustomCaption() }",
         "Button { open() } label: { Image(systemName: \"photo\").overlay { Text(\"3\") } }",
         "Button(\"Go\") { picture = Image(systemName: \"xmark\") }",
-        "Image(systemName: \"xmark\")"
+        "Image(systemName: \"xmark\")",
+        "Button { close() } label: { Image(systemName: \"xmark\") }.accessibilityLabel(\" \\(name)\")",
+        "Image(systemName: \"xmark\").onTapGesture { close() }.accessibilityLabel(\"Close\")",
+        "Image(decorative: \"photo\").onTapGesture { close() }.accessibilityHidden(true)",
+        "Image(\"photo\").onTapGesture(count: 2) { zoom() }",
+        "Image(\"photo\", label: Text(\"Open\")).onTapGesture { open() }"
     ])
     func notFlagged(source: String) {
         #expect(lines(.voiceOverLabel, source).isEmpty)

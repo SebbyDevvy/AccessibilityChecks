@@ -18,6 +18,8 @@ struct MaskedSource {
     private(set) var ignoredLines: Set<Int> = []
     private let lineStarts: [Int]
     private var constants: Constants?
+    /// In Kotlin, where the value of each `val small = Modifier.size(24.dp)` starts.
+    private(set) var modifierConstants: [String: Int] = [:]
     /// Where each name appears, so rules don't have to reread the whole file.
     private var words: [String: [Int]] = [:]
 
@@ -42,7 +44,10 @@ struct MaskedSource {
         case .swift: maskPreviews()
         case .kotlin: maskKotlinPreviews()
         }
-        constants = Constants(self)
+        if language == .swift { maskEmptyLabels() }
+        let constants = Constants(self)
+        self.constants = constants
+        modifierConstants = constants.modifiers
     }
 
     // MARK: Reading
@@ -55,6 +60,13 @@ struct MaskedSource {
             if lineStarts[middle] <= offset { low = middle + 1 } else { high = middle }
         }
         return low
+    }
+
+    /// Whether `range` holds just `""`. Text inside quotes is masked, not removed,
+    /// so any other string is longer.
+    func isEmptyString(_ range: Range<Int>) -> Bool {
+        let text = bytes[range].drop { $0.isWhitespace }.reversed().drop { $0.isWhitespace }
+        return Array(text) == [.quote, .quote]
     }
 
     /// The value of a number, or of a constant declared in this file.
@@ -412,6 +424,14 @@ struct MaskedSource {
         for match in matches(of: ["PreviewProvider"]) {
             guard let open = bytes[match.end...].firstIndex(of: .openBrace) else { continue }
             blank(open..<endOfBrackets(from: open))
+        }
+    }
+
+    /// `.accessibilityLabel("")` says nothing, so it counts as no label at all.
+    private mutating func maskEmptyLabels() {
+        for match in matches(of: [".", "accessibilityLabel", "("]) {
+            let end = endOfBrackets(from: match.end - 1)
+            if isEmptyString(match.end..<max(match.end, end - 1)) { blank(match.start..<end) }
         }
     }
 

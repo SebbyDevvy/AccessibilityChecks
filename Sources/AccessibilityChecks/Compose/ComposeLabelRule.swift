@@ -1,5 +1,5 @@
-/// Flags controls that show only images whose `contentDescription` is null, which
-/// leaves TalkBack with nothing to read.
+/// Flags controls that show only images whose `contentDescription` is null or
+/// empty, which leaves TalkBack with nothing to read.
 ///
 /// Null is right for an image next to text, so a control is flagged only when it
 /// contains nothing but images and layout. A custom composable might have text.
@@ -21,17 +21,18 @@ enum ComposeLabelRule {
     /// `IconButton(onClick = …) { Icon(Icons.Default.Close, contentDescription = null) }`
     /// and `Box(Modifier.clickable { … }) { Icon(…) }`
     private static func unlabeledControls(in code: MaskedSource) -> [Int] {
-        (ComposeControls.names + ["Box", "Row", "Column"]).flatMap { name in
-            code.matches(of: [name, "("]).compactMap { site in
-                let call = code.call(from: site.end - 1)
-                guard let content = call.closures.last?.body, let arguments = call.arguments,
-                      ComposeControls.names.contains(name) || isClickable(arguments, in: code),
-                      !mentionsLabel(in: arguments, of: code), !mentionsSemantics(in: content, of: code),
-                      showsOnlyUnlabeledImages(content, in: code)
-                else { return nil }
-                return site.start
-            }
+        let boxes = ["Box", "Row", "Column"].flatMap { code.matches(of: [$0, "("]) }.compactMap { site -> ComposeControl? in
+            let call = code.call(from: site.end - 1)
+            guard let range = call.arguments, isClickable(range, in: code) else { return nil }
+            let arguments = code.kotlinArguments(in: range)
+            return ComposeControl(offset: site.start, arguments: arguments, content: code.content(of: call, arguments))
         }
+        return (code.composeControls() + boxes).filter { control in
+            guard let content = control.content else { return false }
+            return !control.arguments.contains { $0.name != "content" && mentionsLabel(in: $0.value, of: code) }
+                && !mentionsSemantics(in: content, of: code)
+                && showsOnlyUnlabeledImages(content, in: code)
+        }.map(\.offset)
     }
 
     /// `Icon(Icons.Default.Close, null, Modifier.clickable { … })`
@@ -75,7 +76,7 @@ enum ComposeLabelRule {
         let arguments = code.kotlinArguments(in: range)
         let description = arguments.first { $0.name == "contentDescription" }
             ?? (arguments.count > 1 && arguments[1].name == nil ? arguments[1] : nil)
-        return description.map { code.compactText(in: $0.value) == "null" } ?? false
+        return description.map { code.compactText(in: $0.value) == "null" || code.isEmptyString($0.value) } ?? false
     }
 
     private static func isClickable(_ range: Range<Int>, in code: MaskedSource) -> Bool {

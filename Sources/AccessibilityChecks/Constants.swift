@@ -1,6 +1,9 @@
-/// The numbers a file gives names to, such as `let size: CGFloat = 20`.
+/// The numbers a file gives names to, such as `let size: CGFloat = 20`, and in
+/// Kotlin the modifiers.
 struct Constants {
     private var values: [String: Double] = [:]
+    /// Where the value of each `val small = Modifier.size(24.dp)` starts.
+    private(set) var modifiers: [String: Int] = [:]
     private var types: Set<String> = ["Self"]
     private let language: Language
 
@@ -22,6 +25,8 @@ struct Constants {
             }
             guard code.byte(at: offset) == .equals, !Self.isDefaultValue(end, in: code) else { continue }
             values[name] = literal(code.restOfStatement(from: offset + 1))
+            let value = code.skippingWhitespace(from: offset + 1)
+            if language == .kotlin, ["Modifier", "modifier"].contains(code.identifier(at: value)) { modifiers[name] = value }
         }
     }
 

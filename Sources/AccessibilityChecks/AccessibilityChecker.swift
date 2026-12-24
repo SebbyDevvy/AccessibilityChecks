@@ -88,9 +88,31 @@ public struct AccessibilityChecker: Sendable {
     }
 
     /// Checks every Swift and Kotlin file in `tree`.
+    ///
+    /// Throws `UnreadableFiles` when a file can't be read, after checking the rest.
     public func findings(in tree: SourceTree) throws -> [Finding] {
-        try tree.sourceFiles().flatMap { file in
-            findings(in: try String(contentsOf: file, encoding: .utf8), path: tree.relativePath(of: file))
+        var findings: [Finding] = []
+        var unreadable: [String] = []
+        for file in try tree.sourceFiles() {
+            let path = tree.relativePath(of: file)
+            if let source = try? String(contentsOf: file, encoding: .utf8) {
+                findings += self.findings(in: source, path: path)
+            } else {
+                unreadable.append(path)
+            }
         }
+        guard unreadable.isEmpty else { throw UnreadableFiles(paths: unreadable, findings: findings) }
+        return findings
+    }
+}
+
+/// Some files couldn't be checked, so a clean result can't be trusted.
+public struct UnreadableFiles: Error, CustomStringConvertible {
+    public let paths: [String]
+    /// What was found in the other files.
+    public let findings: [Finding]
+
+    public var description: String {
+        "couldn't read \(paths.joined(separator: ", ")); check that each file is UTF-8 text and that you can open it"
     }
 }

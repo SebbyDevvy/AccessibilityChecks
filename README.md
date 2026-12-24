@@ -9,7 +9,7 @@ AccessibilityChecks reads your Swift and Kotlin source and your asset catalogs. 
 | Color contrast | Color pairs from your asset catalog that are hard to read, in light or dark mode |
 | `font-size` | Fonts with a fixed size, which ignore the reader's text size setting |
 | `touch-target` | Buttons, links, menus and tap gestures sized under 44×44pt |
-| `voiceover-label` | Buttons and links that show only an icon, with no VoiceOver label |
+| `voiceover-label` | Buttons, links and tappable images that show only an icon, with no VoiceOver label |
 | `reduce-motion` | Animations in views that never use Reduce Motion |
 
 In Kotlin files, it checks Jetpack Compose:
@@ -18,7 +18,7 @@ In Kotlin files, it checks Jetpack Compose:
 |---|---|
 | `font-size` | Text sized in dp, such as `16.dp.toSp()`, which ignores the reader's font size setting |
 | `touch-target` | Buttons and clickable views sized under 48×48dp, whose tap areas can overlap |
-| `talkback-label` | Buttons that show only an icon with a null `contentDescription` |
+| `talkback-label` | Buttons that show only an icon with a null or empty `contentDescription` |
 
 Compose animations follow Android's "Remove animations" setting on their own, so there's no motion check for Kotlin.
 
@@ -27,7 +27,7 @@ Previews are skipped, since people never see them.
 ## Install
 
 ```swift
-.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.2.0")
+.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.2.1")
 ```
 
 ## Use it in your tests
@@ -73,7 +73,7 @@ This is also how to check an Android app. It needs a Mac with Swift, and no chan
 MyApp/PlayerView.swift:42: warning: touch target is too small (width 30, height 30); make it at least 44×44pt [touch-target]
 ```
 
-It exits with 1 when it finds something, so it can fail a CI job. Run it with `--help` to see every option.
+It exits with 1 when it finds something, so it can fail a CI job, and with 2 when it can't read a file. Run it with `--help` to see every option.
 
 ## Ignore a line
 

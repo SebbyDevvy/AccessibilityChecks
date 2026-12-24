@@ -15,6 +15,7 @@ struct ComposeTouchTargetTests {
         "Box(Modifier.size(24.dp).clickable { go() })",
         "Box(modifier = Modifier.clip(CircleShape).clickable(onClick = go).size(24.dp, 48.dp))",
         "Icon(a, b, Modifier.fillMaxWidth().height(24.5.dp).toggleable(value = on) { go() })",
+        "Surface(onClick = go, modifier = Modifier.size(24.dp)) { X() }",
         // A bigger size further in can't escape the first one.
         "Box(Modifier.size(24.dp).clickable { go() }.size(48.dp))"
     ])
@@ -36,6 +37,17 @@ struct ComposeTouchTargetTests {
     ])
     func notFlagged(source: String) {
         #expect(lines(.touchTarget, source).isEmpty)
+    }
+
+    @Test("Modifiers stored in a val are followed")
+    func storedModifiers() {
+        let small = "val small = Modifier.size(24.dp)\n"
+        #expect(lines(.touchTarget, small + "IconButton(onClick = go, modifier = small) { X() }") == [1])
+        #expect(lines(.touchTarget, small + "Box(small.clip(Circle).clickable { go() })") == [1])
+        #expect(lines(.touchTarget, small + "Box(small)").isEmpty)
+        #expect(lines(.touchTarget, small + "Box(small.padding(12.dp).clickable { go() })").isEmpty)
+        #expect(lines(.touchTarget, small + "fun a(small: Modifier) { IconButton(onClick = go, modifier = small) { X() } }").isEmpty)
+        #expect(lines(.touchTarget, "var" + small.dropFirst(3) + "IconButton(onClick = go, modifier = small) { X() }").isEmpty)
     }
 
     @Test("Simple constants are followed, but not inputs")
@@ -66,7 +78,10 @@ struct ComposeLabelTests {
         "IconButton(onClick = close) { Icon(Icons.Default.Close, null, tint = Red) }",
         "FloatingActionButton(onClick = add) { if (busy) { Icon(a, null) } else Icon(b, null) }",
         "Box(Modifier.clickable { go() }) { Image(painter = a, contentDescription = null); Spacer(Modifier.width(4.dp)) }",
-        "Icon(imageVector = a, contentDescription = null, modifier = Modifier.clickable { go() })"
+        "Icon(imageVector = a, contentDescription = null, modifier = Modifier.clickable { go() })",
+        "IconButton(onClick = go) { Icon(a, contentDescription = \"\") }",
+        "IconButton(onClick = go, content = { Icon(a, contentDescription = null) })",
+        "Surface(onClick = go) { Icon(a, contentDescription = null) }"
     ])
     func flagged(source: String) {
         #expect(lines(.talkBackLabel, source) == [1])
@@ -81,6 +96,10 @@ struct ComposeLabelTests {
         "IconButton(onClick = close) { Icon(a, null, Modifier.semantics { contentDescription = \"Close\" }) }",
         "Box(Modifier.size(9.dp)) { Icon(a, null) }",
         "Icon(a, contentDescription = null)",
+        "Surface(color = Red) { Icon(a, contentDescription = null) }",
+        "Card(onClick = go) { Image(a, contentDescription = null); Title() }",
+        "IconButton(onClick = go, content = { Icon(a, contentDescription = \"Go\") })",
+        "IconButton(onClick = go) { Icon(a, contentDescription = \" \") }",
         "@PreviewLightDark\n@Composable\nprivate fun P() = AppTheme { IconButton(onClick = {}) { Icon(a, null) } }"
     ])
     func notFlagged(source: String) {

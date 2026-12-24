@@ -34,9 +34,8 @@ enum ComposeTouchTargetRule {
 
     /// `IconButton(onClick = …, modifier = Modifier.size(24.dp))`
     private static func controlModifiers(in code: MaskedSource) -> [[MaskedSource.Modifier]] {
-        ComposeControls.names.flatMap { code.matches(of: [$0, "("]) }.compactMap { site in
-            guard let range = code.call(from: site.end - 1).arguments else { return nil }
-            return code.kotlinArguments(in: range).lazy
+        code.composeControls().compactMap { control in
+            control.arguments.lazy
                 .filter { $0.name == nil || $0.name == "modifier" }
                 .compactMap { code.composeModifiers(from: $0.value.lowerBound) }
                 .first
@@ -45,7 +44,7 @@ enum ComposeTouchTargetRule {
 
     /// `Modifier.size(24.dp).clickable { … }`
     private static func clickableModifiers(in code: MaskedSource) -> [[MaskedSource.Modifier]] {
-        ["Modifier", "modifier"].flatMap { code.matches(of: [$0]) }.compactMap { site in
+        (["Modifier", "modifier"] + code.modifierConstants.keys).flatMap { code.matches(of: [$0]) }.compactMap { site in
             code.composeModifiers(from: site.start).flatMap { modifiers in
                 modifiers.contains { ComposeControls.modifiers.contains($0.name) } ? modifiers : nil
             }

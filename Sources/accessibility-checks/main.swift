@@ -95,12 +95,18 @@ func withPaths(relativeTo baseline: URL, _ findings: [Finding], _ action: ([Find
 
 do {
     var findings: Set<Finding> = []
+    var unreadable: [String] = []
     for path in paths.isEmpty ? ["."] : paths {
         let url = URL(fileURLWithPath: path)
         let base = SourceTree(root: url)
-        findings.formUnion(try checker.findings(
-            in: SourceTree(root: url, excluding: base.exclusions.union(exclusions))
-        ).map { finding in
+        let found: [Finding]
+        do {
+            found = try checker.findings(in: SourceTree(root: url, excluding: base.exclusions.union(exclusions)))
+        } catch let error as UnreadableFiles {
+            found = error.findings
+            unreadable.append("\(error)")
+        }
+        findings.formUnion(found.map { finding in
             // Absolute paths let Xcode link each warning to its line.
             var finding = finding
             if !finding.path.hasPrefix("/") { finding.path = base.root.appending(path: finding.path).path }
@@ -110,6 +116,7 @@ do {
     var results = findings.sorted { ($0.path, $0.line, $0.message) < ($1.path, $1.line, $1.message) }
 
     if let baselineToWrite {
+        if let problem = unreadable.first { fail("\(problem). Nothing was saved") }
         _ = try withPaths(relativeTo: baselineToWrite, results) {
             try Baseline($0).write(to: baselineToWrite)
             return $0
@@ -122,7 +129,10 @@ do {
         results = withPaths(relativeTo: baselineToRead, results) { baseline.newFindings(in: $0) }
     }
     for finding in results { print(finding) }
+    if !unreadable.isEmpty { fail(unreadable.joined(separator: "\nerror: ")) }
     exit(results.isEmpty ? 0 : 1)
+} catch let error as CocoaError {
+    fail(error.localizedDescription)
 } catch {
     fail("\(error)")
 }

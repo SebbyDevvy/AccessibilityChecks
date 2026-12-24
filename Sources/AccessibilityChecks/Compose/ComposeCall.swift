@@ -7,6 +7,9 @@ enum ComposeControls {
         "FloatingActionButton", "SmallFloatingActionButton", "LargeFloatingActionButton"
     ]
 
+    /// Containers that are controls when they're given an action.
+    static let containers = ["Surface", "Card", "ElevatedCard", "OutlinedCard"]
+
     /// Modifiers that make any composable a control.
     static let modifiers: Set<String> = ["clickable", "combinedClickable", "toggleable", "selectable"]
 }
@@ -15,6 +18,12 @@ enum ComposeControls {
 struct KotlinArgument {
     let name: String?
     let value: Range<Int>
+}
+
+struct ComposeControl {
+    let offset: Int
+    let arguments: [KotlinArgument]
+    let content: Range<Int>?
 }
 
 extension MaskedSource {
@@ -49,11 +58,36 @@ extension MaskedSource {
         String(decoding: bytes[range].filter { !$0.isWhitespace }, as: UTF8.self)
     }
 
-    /// The modifiers on a chain that starts with `Modifier` or `modifier`.
+    /// Every call to a control: its place, its arguments and what it shows.
+    func composeControls() -> [ComposeControl] {
+        (ComposeControls.names + ComposeControls.containers).flatMap { name in
+            matches(of: [name, "("]).compactMap { site -> ComposeControl? in
+                let call = call(from: site.end - 1)
+                let arguments = call.arguments.map { kotlinArguments(in: $0) } ?? []
+                let isControl = ComposeControls.names.contains(name)
+                    || arguments.contains { ["onClick", "onCheckedChange"].contains($0.name) }
+                return isControl ? ComposeControl(offset: site.start, arguments: arguments, content: content(of: call, arguments)) : nil
+            }
+        }
+    }
+
+    /// The trailing closure, or `content = { … }`.
+    func content(of call: Call, _ arguments: [KotlinArgument]) -> Range<Int>? {
+        if let body = call.closures.last?.body { return body }
+        guard let value = arguments.first(where: { $0.name == "content" })?.value else { return nil }
+        let start = skippingWhitespace(from: value.lowerBound)
+        guard byte(at: start) == .openBrace else { return nil }
+        return start + 1..<max(start + 1, endOfBrackets(from: start) - 1)
+    }
+
+    /// The modifiers on a chain that starts with `Modifier`, `modifier` or a
+    /// `val` that holds one.
     func composeModifiers(from start: Int) -> [Modifier]? {
         let start = skippingWhitespace(from: start)
         let head = identifier(at: start)
-        guard head == "Modifier" || head == "modifier" else { return nil }
-        return modifiers(from: start + head.utf8.count)
+        let rest = modifiers(from: start + head.utf8.count)
+        if head == "Modifier" || head == "modifier" { return rest }
+        guard let value = modifierConstants[head] else { return nil }
+        return modifiers(from: value + identifier(at: value).utf8.count) + rest
     }
 }
