@@ -4,7 +4,7 @@ import Foundation
 let usage = """
 Usage: accessibility-checks [options] [path ...]
 
-Checks the Swift files in each path (default: the current folder).
+Checks the Swift and Kotlin files in each path (default: the current folder).
 
 Options:
   --only <rule>        Run one rule. Repeat to run several.
@@ -13,6 +13,8 @@ Options:
                        Test folders, Pods, Carthage and DerivedData are
                        always skipped.
   --min-target <pt>    Smallest allowed touch target (default: 44).
+  --min-android-target <dp>
+                       Smallest allowed touch target in Kotlin (default: 48).
   --strict-fonts       Also flag font sizes that come from a variable.
   --strict-motion      Expect every animation to check Reduce Motion, not just
                        the view it's in.
@@ -56,6 +58,9 @@ while let argument = arguments.popFirst() {
     case "--min-target":
         guard let points = Double(value()), points > 0 else { fail("--min-target needs a positive number") }
         checker.minimumTouchTarget = points
+    case "--min-android-target":
+        guard let size = Double(value()), size > 0 else { fail("--min-android-target needs a positive number") }
+        checker.minimumAndroidTouchTarget = size
     case "--strict-fonts":
         checker.flagsNonLiteralFontSizes = true
     case "--strict-motion":

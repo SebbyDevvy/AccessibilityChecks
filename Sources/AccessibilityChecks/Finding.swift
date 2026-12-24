@@ -8,6 +8,8 @@ public enum Rule: String, CaseIterable, Sendable {
     case reduceMotion = "reduce-motion"
     /// Controls that show only an image and have no VoiceOver label.
     case voiceOverLabel = "voiceover-label"
+    /// Jetpack Compose controls that show only an image and have no TalkBack label.
+    case talkBackLabel = "talkback-label"
 }
 
 /// One rule violation. Its description uses the compiler's `path:line:` format,

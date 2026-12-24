@@ -2,14 +2,16 @@
 struct Constants {
     private var values: [String: Double] = [:]
     private var types: Set<String> = ["Self"]
+    private let language: Language
 
-    /// Only a name declared once in the file, with `let`, is safe to follow.
+    /// Only a name declared once in the file, with `let` or `val`, is safe to follow.
     init(_ code: MaskedSource) {
-        for keyword in ["struct", "enum", "class", "extension", "actor"] {
+        language = code.language
+        for keyword in ["struct", "enum", "class", "extension", "actor", "object"] {
             types.formUnion(code.names(after: keyword).map(\.name))
         }
 
-        let constants = code.names(after: "let")
+        let constants = code.names(after: language == .kotlin ? "val" : "let")
         let declarations = constants.map(\.name) + code.names(after: "var").map(\.name)
         let counts = Dictionary(declarations.map { ($0, 1) }, uniquingKeysWith: +)
         for (name, end) in constants where counts[name] == 1 && !Self.isParameter(name, declaredAt: end, in: code) {
@@ -18,14 +20,14 @@ struct Constants {
                 offset = code.skippingWhitespace(from: offset + 1)
                 offset = code.skippingWhitespace(from: offset + code.identifier(at: offset).utf8.count)
             }
-            guard code.byte(at: offset) == UInt8(ascii: "=") else { continue }
-            values[name] = Self.literal(code.restOfStatement(from: offset + 1))
+            guard code.byte(at: offset) == .equals, !Self.isDefaultValue(end, in: code) else { continue }
+            values[name] = literal(code.restOfStatement(from: offset + 1))
         }
     }
 
     /// The value of a number, `size`, `Self.size` or `Metrics.size`.
     func number(_ text: String) -> Double? {
-        if let value = Self.literal(text) { return value }
+        if let value = literal(text) { return value }
         let parts = text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         switch parts.count {
         case 1: return values[parts[0]]
@@ -34,7 +36,14 @@ struct Constants {
         }
     }
 
-    private static func literal(_ text: String) -> Double? {
+    /// A number, or in Kotlin a size such as `24.dp`.
+    private func literal(_ text: String) -> Double? {
+        var text = text
+        if language == .kotlin {
+            guard text.hasSuffix(".dp") else { return nil }
+            text.removeLast(3)
+            if text.hasSuffix("f") { text.removeLast() }
+        }
         guard let first = text.utf8.first, (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(first) else { return nil }
         return Double(text.filter { $0 != "_" })
     }
@@ -52,7 +61,7 @@ struct Constants {
                     ? code.identifier(at: start + type.utf8.count + 1) : ""
                 return (type.first?.isUppercase ?? false) && !(member.first?.isLowercase ?? false)
             }
-            return code.identifier(at: next) == "in" || (code.byte(at: next) == UInt8(ascii: ",") && isClosureInput(next, in: code))
+            return endsInputs(next, in: code) || (code.byte(at: next) == UInt8(ascii: ",") && isClosureInput(next, in: code))
         }
     }
 
@@ -65,7 +74,21 @@ struct Constants {
             guard !name.isEmpty else { return false }
             offset = code.skippingWhitespace(from: offset + name.utf8.count)
         }
-        return code.identifier(at: offset) == "in"
+        return endsInputs(offset, in: code)
+    }
+
+    /// `{ size in … }` in Swift, or `{ size -> … }` in Kotlin.
+    private static func endsInputs(_ offset: Int, in code: MaskedSource) -> Bool {
+        code.identifier(at: offset) == "in"
+            || (code.byte(at: offset) == UInt8(ascii: "-") && code.byte(at: offset + 1) == UInt8(ascii: ">"))
+    }
+
+    /// Whether this is a Kotlin constructor's `val size: Dp = 24.dp`, which a
+    /// caller can change.
+    private static func isDefaultValue(_ end: Int, in code: MaskedSource) -> Bool {
+        var offset = end - 1
+        while let byte = code.byte(at: offset), byte.isIdentifier || byte.isWhitespace { offset -= 1 }
+        return code.byte(at: offset) == .openParen || code.byte(at: offset) == .comma
     }
 }
 

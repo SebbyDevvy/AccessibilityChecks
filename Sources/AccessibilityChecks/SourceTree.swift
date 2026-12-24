@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Swift files to check: some folders under a root, minus exclusions.
+/// The Swift and Kotlin files to check: some folders under a root, minus exclusions.
 public struct SourceTree: Sendable {
     public enum Failure: Error, Equatable, CustomStringConvertible {
         case notFound(String)
@@ -9,7 +9,7 @@ public struct SourceTree: Sendable {
         public var description: String {
             switch self {
             case .notFound(let path): "no such file or folder: \(path)"
-            case .noSwiftFiles(let path): "no Swift files to check in \(path)"
+            case .noSwiftFiles(let path): "no Swift or Kotlin files to check in \(path)"
             }
         }
     }
@@ -23,7 +23,8 @@ public struct SourceTree: Sendable {
     ///   - folders: Folders or files to check. Empty means everything in `root`.
     ///   - exclusions: File or folder names to skip wherever they appear.
     ///     Hidden folders, such as `.build`, and folders whose names end in
-    ///     "Tests" are always skipped.
+    ///     "Tests" are always skipped. So are Kotlin files in `build` and test
+    ///     folders, such as `src/androidTest`.
     public init(
         root: URL,
         folders: [String] = [],
@@ -36,7 +37,7 @@ public struct SourceTree: Sendable {
 
     /// Every matching file, sorted by path. Throws when a folder is missing or
     /// nothing matches, so a mistyped path can't look like a clean result.
-    public func swiftFiles() throws -> [URL] {
+    public func sourceFiles() throws -> [URL] {
         let starts = folders.isEmpty ? [root] : folders.map { root.appending(path: $0) }
         var files: Set<URL> = []
         for start in starts {
@@ -55,13 +56,26 @@ public struct SourceTree: Sendable {
                 let name = url.lastPathComponent
                 if exclusions.contains(name) || name.hasSuffix("Tests") {
                     enumerator.skipDescendants()
-                } else if url.pathExtension == "swift" {
+                } else if url.pathExtension == "swift" || (url.pathExtension == "kt" && !isGeneratedOrTest(url, under: start)) {
                     files.insert(url)
                 }
             }
         }
         guard !files.isEmpty else { throw Failure.noSwiftFiles(root.path) }
         return files.sorted { $0.path < $1.path }
+    }
+
+    /// The Swift files from `sourceFiles()`.
+    public func swiftFiles() throws -> [URL] {
+        let files = try sourceFiles().filter { $0.pathExtension == "swift" }
+        guard !files.isEmpty else { throw Failure.noSwiftFiles(root.path) }
+        return files
+    }
+
+    private func isGeneratedOrTest(_ file: URL, under start: URL) -> Bool {
+        file.pathComponents.dropFirst(start.pathComponents.count).dropLast().contains {
+            $0 == "build" || $0 == "test" || $0.hasSuffix("Test")
+        }
     }
 
     func relativePath(of file: URL) -> String {

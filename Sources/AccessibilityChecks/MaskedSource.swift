@@ -1,10 +1,17 @@
-/// Swift source with comments, string contents and Xcode previews replaced by
+enum Language {
+    case swift, kotlin
+
+    init(path: String) { self = path.hasSuffix(".kt") ? .kotlin : .swift }
+}
+
+/// Swift or Kotlin source with comments, string contents and previews replaced by
 /// spaces.
 ///
 /// The rules search and match brackets on `bytes`, so text such as
 /// `Button("Smile :)")` or a comment about `.system(size: 12)` can't mislead
 /// them. Offsets and line breaks are unchanged, so line numbers stay correct.
 struct MaskedSource {
+    let language: Language
     private(set) var bytes: [UInt8]
     private let original: [UInt8]
     /// Lines silenced by an `a11y:ignore` comment.
@@ -14,7 +21,8 @@ struct MaskedSource {
     /// Where each name appears, so rules don't have to reread the whole file.
     private var words: [String: [Int]] = [:]
 
-    init(_ source: String) {
+    init(_ source: String, language: Language = .swift) {
+        self.language = language
         let original = Array(source.utf8)
         self.original = original
         bytes = original
@@ -30,7 +38,10 @@ struct MaskedSource {
             }
         }
         words = Self.words(in: bytes)
-        maskPreviews()
+        switch language {
+        case .swift: maskPreviews()
+        case .kotlin: maskKotlinPreviews()
+        }
         constants = Constants(self)
     }
 
@@ -226,8 +237,12 @@ struct MaskedSource {
             return end
         case .slash where byte(at: index + 1) == .asterisk:
             return maskBlockComment(from: index)
+        case .quote where language == .kotlin:
+            return maskKotlinString(from: index)
+        case .apostrophe where language == .kotlin:
+            return maskKotlinCharacter(from: index)
         case .quote, .pound:
-            return maskString(from: index)
+            return language == .swift ? maskString(from: index) : nil
         default:
             return nil
         }
@@ -287,6 +302,8 @@ struct MaskedSource {
     }
 
     private mutating func maskInterpolation(from open: Int) -> Int {
+        let opening = bytes[open]
+        let closing: UInt8 = opening == .openBrace ? .closeBrace : .closeParen
         var depth = 0
         var index = open
         while index < bytes.count {
@@ -294,12 +311,95 @@ struct MaskedSource {
                 index = end
                 continue
             }
-            if bytes[index] == .openParen { depth += 1 }
-            if bytes[index] == .closeParen { depth -= 1 }
+            if bytes[index] == opening { depth += 1 }
+            if bytes[index] == closing { depth -= 1 }
             index += 1
             if depth == 0 { break }
         }
         return index
+    }
+
+    /// Handles `"…"` and `"""…"""`, which have no escapes, with `${…}` in either.
+    private mutating func maskKotlinString(from start: Int) -> Int {
+        let isRaw = byte(at: start + 1) == .quote && byte(at: start + 2) == .quote
+        let closing = [UInt8](repeating: .quote, count: isRaw ? 3 : 1)
+        let contentStart = start + closing.count
+
+        var index = contentStart
+        while index < bytes.count {
+            if bytes[index...].starts(with: closing) {
+                blank(contentStart..<index)
+                index += closing.count
+                // A raw string can end in quotes of its own.
+                while isRaw, byte(at: index) == .quote { index += 1 }
+                return index
+            }
+            if bytes[index] == .dollar, byte(at: index + 1) == .openBrace {
+                index = maskInterpolation(from: index + 1)
+            } else if bytes[index] == .backslash, !isRaw {
+                index += 2
+            } else if bytes[index] == .newline, !isRaw {
+                break // Unterminated; recover on the next line.
+            } else {
+                index += 1
+            }
+        }
+        let end = min(index, bytes.count)
+        if contentStart < end { blank(contentStart..<end) }
+        return max(end, start + 1)
+    }
+
+    /// `'"'` and `'{'` would otherwise look like code.
+    private mutating func maskKotlinCharacter(from start: Int) -> Int? {
+        var end = start + (byte(at: start + 1) == .backslash ? 3 : 2)
+        while let byte = byte(at: end), byte != .apostrophe {
+            guard byte != .newline, end < start + 8 else { return nil } // The longest is `'\u0000'`.
+            end += 1
+        }
+        guard end < bytes.count else { return nil }
+        blank(start + 1..<end)
+        return end + 1
+    }
+
+    /// Blanks functions annotated with `@Preview`, `@PreviewLightDark` and so on.
+    private mutating func maskKotlinPreviews() {
+        for (name, offsets) in words where name.hasPrefix("Preview") {
+            for offset in offsets where byte(at: offset - 1) == .at {
+                guard let function = annotatedFunction(from: offset - 1) else { continue }
+                blank(offset - 1..<function)
+            }
+        }
+    }
+
+    /// The end of the function that the annotation at `start` belongs to.
+    private func annotatedFunction(from start: Int) -> Int? {
+        var offset = start
+        while true {
+            offset = skippingWhitespace(from: offset)
+            let isAnnotation = byte(at: offset) == .at
+            if isAnnotation { offset += 1 }
+            let word = identifier(at: offset)
+            guard !word.isEmpty else { return nil }
+            offset += word.utf8.count
+            if isAnnotation {
+                if byte(at: offset) == .openParen { offset = endOfBrackets(from: offset) }
+            } else if word == "fun" {
+                break
+            } else if !["private", "internal", "public"].contains(word) {
+                return nil
+            }
+        }
+        offset = skippingWhitespace(from: offset)
+        offset = skippingWhitespace(from: offset + identifier(at: offset).utf8.count)
+        guard byte(at: offset) == .openParen else { return nil }
+        offset = skippingWhitespace(from: endOfBrackets(from: offset))
+        if byte(at: offset) == .equals {
+            // `fun CardPreview() = AppTheme { … }`
+            offset = skippingWhitespace(from: offset + 1)
+            offset = skippingWhitespace(from: offset + identifier(at: offset).utf8.count)
+        }
+        guard let byte = byte(at: offset), byte == .openParen || byte == .openBrace else { return nil }
+        return call(from: offset).end
     }
 
     /// Previews never reach the people using the app.
@@ -328,6 +428,11 @@ extension UInt8 {
     static let backslash = UInt8(ascii: "\\")
     static let quote = UInt8(ascii: "\"")
     static let pound = UInt8(ascii: "#")
+    static let apostrophe = UInt8(ascii: "'")
+    static let dollar = UInt8(ascii: "$")
+    static let at = UInt8(ascii: "@")
+    static let equals = UInt8(ascii: "=")
+    static let comma = UInt8(ascii: ",")
     static let dot = UInt8(ascii: ".")
     static let openParen = UInt8(ascii: "(")
     static let closeParen = UInt8(ascii: ")")

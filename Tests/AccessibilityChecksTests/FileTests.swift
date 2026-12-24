@@ -3,7 +3,7 @@ import Testing
 @testable import AccessibilityChecks
 
 /// A folder that is deleted when the test ends.
-private final class TemporaryFolder {
+final class TemporaryFolder {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
 
     init(_ files: [String: String]) throws {
