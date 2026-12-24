@@ -27,7 +27,7 @@ Previews are skipped, since people never see them.
 ## Install
 
 ```swift
-.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.1.0")
+.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.2.0")
 ```
 
 ## Use it in your tests
