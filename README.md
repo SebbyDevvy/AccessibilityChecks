@@ -27,7 +27,7 @@ Previews are skipped, since people never see them.
 ## Install
 
 ```swift
-.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.3.0")
+.package(url: "https://github.com/SebbyDevvy/AccessibilityChecks", from: "0.3.1")
 ```
 
 ## Use it in your tests
@@ -86,7 +86,7 @@ jobs:
     container: swift:latest
     steps:
       - uses: actions/checkout@v4
-      - run: git clone --depth 1 --branch 0.3.0 https://github.com/SebbyDevvy/AccessibilityChecks /tmp/checks
+      - run: git clone --depth 1 --branch 0.3.1 https://github.com/SebbyDevvy/AccessibilityChecks /tmp/checks
       - run: swift run --package-path /tmp/checks accessibility-checks "$PWD"
 ```
 

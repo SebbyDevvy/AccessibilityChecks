@@ -39,6 +39,16 @@ struct ComposeTouchTargetTests {
         #expect(lines(.touchTarget, source).isEmpty)
     }
 
+    @Test("Every kind of toggle button is checked", arguments: ["", "Elevated", "Tonal", "Outlined"])
+    func toggleButtons(kind: String) {
+        let start = "\(kind)ToggleButton(checked = on, onCheckedChange = { go() }, modifier = Modifier.size("
+        #expect(lines(.touchTarget, start + "32.dp)) { X() }") == [1])
+        #expect(lines(.touchTarget, start + "48.dp)) { X() }").isEmpty)
+        #expect(lines(.talkBackLabel, start + "48.dp)) { Icon(a, contentDescription = null) }") == [1])
+        #expect(lines(.talkBackLabel, start + "48.dp)) { Icon(a, contentDescription = null); Text(b) }").isEmpty)
+        #expect(lines(.talkBackLabel, start + "48.dp)) { Icon(a, contentDescription = play) }").isEmpty)
+    }
+
     @Test("Modifiers stored in a val are followed")
     func storedModifiers() {
         let small = "val small = Modifier.size(24.dp)\n"

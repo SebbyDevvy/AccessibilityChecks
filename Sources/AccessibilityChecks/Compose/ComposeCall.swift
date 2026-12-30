@@ -4,7 +4,9 @@ enum ComposeControls {
         "IconButton", "FilledIconButton", "FilledTonalIconButton", "OutlinedIconButton",
         "IconToggleButton", "FilledIconToggleButton", "FilledTonalIconToggleButton", "OutlinedIconToggleButton",
         "Button", "ElevatedButton", "FilledTonalButton", "OutlinedButton", "TextButton",
-        "FloatingActionButton", "SmallFloatingActionButton", "LargeFloatingActionButton"
+        "ToggleButton", "ElevatedToggleButton", "TonalToggleButton", "OutlinedToggleButton",
+        "FloatingActionButton", "SmallFloatingActionButton", "MediumFloatingActionButton", "LargeFloatingActionButton",
+        "ToggleFloatingActionButton"
     ]
 
     /// Containers that are controls when they're given an action.
