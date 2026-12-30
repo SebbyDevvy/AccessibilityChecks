@@ -1,0 +1,33 @@
+name: False alarm
+description: Report a warning about code that's already accessible
+labels: [bug]
+body:
+  - type: textarea
+    id: code
+    attributes:
+      label: Code
+      description: The smallest example that still gets the warning. Please leave out anything private.
+    validations:
+      required: true
+  - type: textarea
+    id: warning
+    attributes:
+      label: Warning
+      description: Copy it from the output.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why it's wrong
+      description: For example, the label is added somewhere else.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: 0.3.1
+    validations:
+      required: true
